@@ -1,0 +1,784 @@
+%% PROJET 8 : ECOULEMENT DE DEUX FLUIDES NON MISCIBLES
+% Eau en bas et huile de tournesol en haut
+% 1. Solution exacte stationnaire
+% 2. Solution exacte instationnaire
+% 3. Methode des differences finies
+
+clc;
+clear;
+close all;
+
+%% 1. DONNEES PHYSIQUES ET GEOMETRIQUES
+
+% Eau : fluide 1
+rho1 = 1000;
+mu1 = 0.001002;
+
+% Huile : fluide 2
+rho2 = 920;
+mu2 = 0.080;
+
+% Geometrie
+H = 1;
+h1 = 0.5;
+h2 = 0.5;
+
+% Gradient de pression
+G = 1;
+
+% Rapport de viscosite
+rapport = mu2/mu1;
+
+disp('Rapport de viscosite :');
+disp(rapport);
+
+
+%% 2. SOLUTION EXACTE STATIONNAIRE
+
+% U1 = -G*y^2/(2*mu1) + A1*y
+% U2 = -G*y^2/(2*mu2) + A2*y + B2
+
+% Calcul des constantes avec les conditions
+% aux limites et a l'interface
+
+M = [h1, -h1, -1;
+     mu1, -mu2, 0;
+     0, H, 1];
+
+R = [G*h1^2/2*(1/mu1 - 1/mu2);
+     0;
+     G*H^2/(2*mu2)];
+
+C = M\R;
+
+A1 = C(1);
+A2 = C(2);
+B2 = C(3);
+
+% Profils stationnaires
+U1 = @(y) -G*y.^2/(2*mu1) + A1*y;
+U2 = @(y) -G*y.^2/(2*mu2) + A2*y + B2;
+
+disp('Constantes A1, A2 et B2 :');
+disp(C);
+
+% Maillage pour tracer la solution exacte
+yf1 = linspace(0,h1,100);
+yf2 = linspace(h1,H,100);
+
+figure;
+plot(yf1,U1(yf1),'b','LineWidth',2);
+hold on;
+plot(yf2,U2(yf2),'r','LineWidth',2);
+xlabel('y (m)');
+ylabel('Vitesse (m/s)');
+title('Solution exacte stationnaire');
+legend('Eau','Huile');
+grid on;
+
+
+%% 3. SOLUTION EXACTE INSTATIONNAIRE
+
+% Equation caracteristique
+
+f = @(lambda) ...
+    mu2*sqrt(rho2*lambda/mu2).* ...
+    sin(sqrt(rho1*lambda/mu1)*h1).* ...
+    cos(sqrt(rho2*lambda/mu2)*h2) ...
+    + mu1*sqrt(rho1*lambda/mu1).* ...
+    cos(sqrt(rho1*lambda/mu1)*h1).* ...
+    sin(sqrt(rho2*lambda/mu2)*h2);
+
+% Recherche des valeurs propres
+lamGrid = linspace(1e-10,0.004,50000);
+fGrid = arrayfun(f,lamGrid);
+
+indices = find(fGrid(1:end-1).*fGrid(2:end) < 0);
+
+lambda = zeros(length(indices),1);
+
+for n = 1:length(indices)
+    lambda(n) = fzero(f, ...
+        [lamGrid(indices(n)),lamGrid(indices(n)+1)]);
+end
+
+% On utilise les 6 premiers modes
+Nm = min(6,length(lambda));
+lambda = lambda(1:Nm);
+
+disp('Valeurs propres lambda :');
+disp(lambda);
+
+% Calcul des nombres d'onde
+k1 = sqrt(rho1*lambda/mu1);
+k2 = sqrt(rho2*lambda/mu2);
+
+% Calcul des coefficients Cn
+c = zeros(Nm,1);
+
+for n = 1:Nm
+
+    phi1 = @(y) sin(k2(n)*h2).*sin(k1(n)*y);
+
+    phi2 = @(y) sin(k1(n)*h1).*sin(k2(n)*(H-y));
+
+    Numerateur = ...
+        rho1*integral(@(y) U1(y).*phi1(y),0,h1) ...
+        + rho2*integral(@(y) U2(y).*phi2(y),h1,H);
+
+    Denominateur = ...
+        rho1*integral(@(y) phi1(y).^2,0,h1) ...
+        + rho2*integral(@(y) phi2(y).^2,h1,H);
+
+    c(n) = -Numerateur/Denominateur;
+
+end
+
+disp('Coefficients Cn :');
+disp(c);
+
+
+%% 4. METHODE DES DIFFERENCES FINIES
+
+% Maillage choisi dans notre application
+N1 = 2;
+N2 = 2;
+
+dy1 = h1/N1;
+dy2 = h2/N2;
+
+% Noeuds : 0 ; 0.25 ; 0.5 ; 0.75 ; 1
+y = linspace(0,H,N1+N2+1);
+
+% Interface
+J = 2;
+
+% Parametres temporels
+theta = 1;
+dt = 1;
+
+% Nombre de pas de temps
+Nt = 100000;
+
+% Calcul des coefficients alpha
+alpha1 = mu1*dt/(rho1*dy1^2);
+alpha2 = mu2*dt/(rho2*dy2^2);
+
+disp('Alpha 1 et Alpha 2 :');
+disp([alpha1 alpha2]);
+
+% Construction des matrices 3 x 3
+A = zeros(3,3);
+B = zeros(3,3);
+F = zeros(3,1);
+
+% Ligne 1 : fluide 1
+A(1,1) = 1 + 2*theta*alpha1;
+A(1,2) = -theta*alpha1;
+
+% Ligne 2 : interface
+A(2,1) = -mu1/dy1;
+A(2,2) = mu1/dy1 + mu2/dy2;
+A(2,3) = -mu2/dy2;
+
+% Ligne 3 : fluide 2
+A(3,2) = -theta*alpha2;
+A(3,3) = 1 + 2*theta*alpha2;
+
+% Matrice B pour theta = 1
+B(1,1) = 1;
+B(3,3) = 1;
+
+% Terme source
+F(1) = G*dt/rho1;
+F(3) = G*dt/rho2;
+
+disp('Matrice A :');
+disp(A);
+
+disp('Matrice B :');
+disp(B);
+
+disp('Vecteur F :');
+disp(F);
+
+% Condition initiale : fluide au repos
+u = zeros(5,1);
+
+% Temps de comparaison
+temps = [1000 20000 100000];
+
+solutionsDF = zeros(5,length(temps));
+
+% Calcul temporel
+for n = 1:Nt
+
+    Uancien = u(2:4);
+
+    RHS = B*Uancien + F;
+
+    Unouveau = A\RHS;
+
+    u(2:4) = Unouveau;
+
+    t = n*dt;
+
+    for m = 1:length(temps)
+
+        if t == temps(m)
+            solutionsDF(:,m) = u;
+        end
+
+    end
+
+end
+
+
+%% 5. COMPARAISON DES DEUX METHODES
+
+for m = 1:length(temps)
+
+    t = temps(m);
+
+    % Solution exacte stationnaire
+    uExact1 = U1(yf1);
+    uExact2 = U2(yf2);
+
+    % Ajout de la solution instationnaire
+    for n = 1:Nm
+
+        phi1 = sin(k2(n)*h2).*sin(k1(n)*yf1);
+
+        phi2 = sin(k1(n)*h1).*sin(k2(n)*(H-yf2));
+
+        uExact1 = uExact1 + ...
+            c(n)*phi1*exp(-lambda(n)*t);
+
+        uExact2 = uExact2 + ...
+            c(n)*phi2*exp(-lambda(n)*t);
+
+    end
+
+    % Assemblage des deux fluides
+    yExact = [yf1 yf2(2:end)];
+    uExact = [uExact1 uExact2(2:end)];
+
+    % Graphe de comparaison
+    figure;
+
+    plot(yExact,uExact,'b','LineWidth',2);
+    hold on;
+
+    plot(y,solutionsDF(:,m),'ro','MarkerSize',6);
+
+    xlabel('y (m)');
+    ylabel('Vitesse (m/s)');
+
+    title(['Comparaison a t = ',num2str(t),' s']);
+
+    legend('Solution exacte','Differences finies');
+
+    grid on;
+
+end
+
+disp('Calcul termine.');
+
+clc;
+clear;
+close all;
+
+%% 1. SAISIE DES DONNEES
+
+disp('=== DEUX FLUIDES NON MISCIBLES ===');
+
+H = input('Hauteur totale H : ');
+N = input('Nombre total d elements N : ');
+m = input('Numero du dernier element du fluide 1 : ');
+
+rho1 = input('Masse volumique rho1 : ');
+rho2 = input('Masse volumique rho2 : ');
+
+mu1 = input('Viscosite dynamique mu1 : ');
+mu2 = input('Viscosite dynamique mu2 : ');
+
+G = input('Gradient de pression G : ');
+
+T = input('Temps final T : ');
+dt = input('Pas de temps dt : ');
+
+%% 2. VERIFICATION DES DONNEES
+
+if H <= 0 || N < 2 || N ~= floor(N) || ...
+   m < 1 || m >= N || m ~= floor(m) || ...
+   rho1 <= 0 || rho2 <= 0 || ...
+   mu1 <= 0 || mu2 <= 0 || ...
+   T <= 0 || dt <= 0
+
+    error('Donnees invalides.');
+
+end
+
+%% 3. MAILLAGE
+
+dy = H/N;
+
+y = linspace(0,H,N+1);
+
+% Position de l'interface
+k = m+1;
+
+h1 = m*dy;
+h2 = H-h1;
+
+fprintf('\nPosition de l interface h1 = %.6f m\n',h1);
+fprintf('Hauteur de la deuxieme couche h2 = %.6f m\n',h2);
+
+%% 4. ASSEMBLAGE DES MATRICES ELEMENTAIRES
+
+M = zeros(N+1,N+1);
+K = zeros(N+1,N+1);
+F = zeros(N+1,1);
+
+for e = 1:N
+
+    % Proprietes physiques de chaque element
+
+    if e <= m
+        rho = rho1;
+        mu = mu1;
+    else
+        rho = rho2;
+        mu = mu2;
+    end
+
+    % Matrice de masse elementaire
+    Me = (rho*dy/6)*[2 1; 1 2];
+
+    % Matrice de rigidite elementaire
+    Ke = (mu/dy)*[1 -1; -1 1];
+
+    % Vecteur de force elementaire
+    Fe = (G*dy/2)*[1; 1];
+
+    % Numeros des noeuds de l'element
+    noeuds = [e e+1];
+
+    % Assemblage global
+    M(noeuds,noeuds) = M(noeuds,noeuds) + Me;
+
+    K(noeuds,noeuds) = K(noeuds,noeuds) + Ke;
+
+    F(noeuds) = F(noeuds) + Fe;
+
+end
+
+%% 5. APPLICATION DES CONDITIONS AUX LIMITES
+
+% U1 = 0 et U(N+1) = 0
+
+Mred = M(2:N,2:N);
+Kred = K(2:N,2:N);
+Fred = F(2:N);
+
+%% 6. VERIFICATION DE LA STABILITE
+
+valeurs = eig(Kred,Mred);
+
+lambda_max = max(real(valeurs));
+
+dt_max = 2/lambda_max;
+
+nsteps = ceil(T/dt);
+
+dt_reel = T/nsteps;
+
+if dt_reel >= dt_max
+    error('Pas de temps trop grand. Choisir un dt plus petit.');
+end
+
+fprintf('\nPas de temps maximal = %.8f\n',dt_max);
+fprintf('Pas de temps utilise = %.8f\n',dt_reel);
+
+%% 7. RESOLUTION PAR EULER PROGRESSIVE
+
+% Conditions initiales : fluides au repos
+
+Ured = zeros(N-1,1);
+
+Uhist = zeros(N-1,nsteps+1);
+
+Uhist(:,1) = Ured;
+
+for n = 1:nsteps
+
+    Ured = Ured + dt_reel*(Mred\(Fred-Kred*Ured));
+
+    Uhist(:,n+1) = Ured;
+
+end
+
+% Reconstruction du vecteur global
+Uef = zeros(N+1,1);
+
+Uef(2:N) = Ured;
+
+t = linspace(0,T,nsteps+1);
+
+%% 8. SOLUTION EXACTE EN REGIME PERMANENT
+
+% Coefficient C de la solution permanente
+
+C = (G/2)*(mu2*h1^2 + mu1*(H^2-h1^2)) ...
+    /(mu2*h1 + mu1*h2);
+
+% Profils permanents dans les deux fluides
+
+Us1 = @(yy) (C*yy-G*yy.^2/2)/mu1;
+
+Us2 = @(yy) ...
+    (C*(yy-H)-G*(yy.^2-H^2)/2)/mu2;
+
+%% 9. SOLUTION EXACTE INSTATIONNAIRE
+
+% Equation caracteristique
+
+f = @(lambda) ...
+    mu2*sqrt(rho2*lambda/mu2).* ...
+    sin(sqrt(rho1*lambda/mu1)*h1).* ...
+    cos(sqrt(rho2*lambda/mu2)*h2) ...
+    + mu1*sqrt(rho1*lambda/mu1).* ...
+    cos(sqrt(rho1*lambda/mu1)*h1).* ...
+    sin(sqrt(rho2*lambda/mu2)*h2);
+
+% Recherche des valeurs propres
+
+lamGrid = linspace(1e-10,0.004,50000);
+
+fGrid = arrayfun(f,lamGrid);
+
+indices = find(fGrid(1:end-1).*fGrid(2:end) < 0);
+
+lambdaModes = zeros(length(indices),1);
+
+for n = 1:length(indices)
+
+    lambdaModes(n) = fzero(f, ...
+        [lamGrid(indices(n)),lamGrid(indices(n)+1)]);
+
+end
+
+% On utilise les 6 premiers modes
+
+Nm = min(6,length(lambdaModes));
+
+if Nm == 0
+    error(['Aucune valeur propre trouvee. ', ...
+           'Augmenter la borne superieure de lamGrid.']);
+end
+
+lambdaModes = lambdaModes(1:Nm);
+
+disp('Valeurs propres lambda :');
+disp(lambdaModes);
+
+if Nm < 6
+    warning('Seulement %d modes ont ete trouves.',Nm);
+end
+
+%% 10. CALCUL DES NOMBRES D ONDE
+
+k1 = sqrt(rho1*lambdaModes/mu1);
+
+k2 = sqrt(rho2*lambdaModes/mu2);
+
+%% 11. CALCUL DES COEFFICIENTS Cn
+
+c = zeros(Nm,1);
+
+for n = 1:Nm
+
+    % Fonctions propres
+
+    phi1 = @(yy) ...
+        sin(k2(n)*h2).*sin(k1(n)*yy);
+
+    phi2 = @(yy) ...
+        sin(k1(n)*h1).*sin(k2(n)*(H-yy));
+
+    % Numerateur
+
+    Numerateur = ...
+        rho1*integral(@(yy) Us1(yy).*phi1(yy),0,h1) ...
+        + rho2*integral(@(yy) Us2(yy).*phi2(yy),h1,H);
+
+    % Denominateur
+
+    Denominateur = ...
+        rho1*integral(@(yy) phi1(yy).^2,0,h1) ...
+        + rho2*integral(@(yy) phi2(yy).^2,h1,H);
+
+    % Coefficient modal
+
+    c(n) = -Numerateur/Denominateur;
+
+end
+
+disp('Coefficients Cn :');
+disp(c);
+
+%% 12. CONSTRUCTION DE LA SOLUTION EXACTE AU TEMPS T
+
+% Positions pour tracer les profils
+
+y1_exact = linspace(0,h1,200);
+
+y2_exact = linspace(h1,H,200);
+
+% Initialisation avec la solution permanente
+
+uex1 = Us1(y1_exact);
+
+uex2 = Us2(y2_exact);
+
+% Ajout des modes transitoires
+
+for n = 1:Nm
+
+    phi1 = sin(k2(n)*h2).*sin(k1(n)*y1_exact);
+
+    phi2 = sin(k1(n)*h1).*sin(k2(n)*(H-y2_exact));
+
+    uex1 = uex1 + c(n)*phi1*exp(-lambdaModes(n)*T);
+
+    uex2 = uex2 + c(n)*phi2*exp(-lambdaModes(n)*T);
+
+end
+
+%% 13. COMPARAISON GRAPHIQUE DES PROFILS
+
+figure;
+
+plot(uex1,y1_exact,'k-','LineWidth',2);
+hold on;
+
+plot(uex2,y2_exact,'k-','LineWidth',2);
+
+plot(Uef(1:k),y(1:k),'bo--','LineWidth',1.5);
+
+plot(Uef(k:N+1),y(k:N+1),'ro--','LineWidth',1.5);
+
+yline(h1,'g--','Interface');
+
+xlabel('Vitesse u (m/s)');
+ylabel('Position y (m)');
+
+title('Comparaison solution exacte et elements finis');
+
+legend('Solution exacte fluide 1', ...
+       'Solution exacte fluide 2', ...
+       'EF fluide 1', ...
+       'EF fluide 2', ...
+       'Interface');
+
+grid on;
+
+%% 14. CALCUL DE L ERREUR AUX NOEUDS
+
+yExact = [y1_exact y2_exact(2:end)];
+
+uExact = [uex1 uex2(2:end)];
+
+% Valeurs exactes aux noeuds EF
+
+uExactNodes = interp1(yExact,uExact,y);
+
+% Erreur nodale
+
+erreur = Uef-uExactNodes';
+
+erreur_max = max(abs(erreur));
+
+erreur_moyenne = mean(abs(erreur));
+
+fprintf('\n===== COMPARAISON =====\n');
+
+fprintf('Vitesse EF a l interface = %.8f m/s\n',Uef(k));
+
+fprintf('Vitesse exacte a l interface = %.8f m/s\n', ...
+    interp1(yExact,uExact,h1));
+
+fprintf('Erreur maximale = %.8e m/s\n',erreur_max);
+
+fprintf('Erreur moyenne = %.8e m/s\n',erreur_moyenne);
+
+%% 15. GRAPHIQUE DE L ERREUR
+
+figure;
+
+plot(y,abs(erreur),'m-o','LineWidth',2);
+
+xlabel('Position y (m)');
+ylabel('Erreur absolue (m/s)');
+
+title('Erreur entre la solution EF et la solution exacte');
+
+grid on;
+
+%% 16. EVOLUTION TEMPORELLE DE LA VITESSE A L INTERFACE
+
+figure;
+
+plot(t,Uhist(m,:),'b','LineWidth',2);
+
+xlabel('Temps (s)');
+ylabel('Vitesse a l interface (m/s)');
+
+title('Evolution temporelle de la vitesse a l interface');
+
+grid on;
+% =====================================================================
+%  DEUX FLUIDES NON MISCIBLES STRATIFIES - METHODE DES VOLUMES FINIS
+%  rho_i * du_i/dt - d/dy( mu_i * du_i/dy ) = G ,   -1 <= y <= 1
+%  Fluide 1 (bas,  -1 <= y <= 0) : eau
+%  Fluide 2 (haut,  0 <= y <= 1) : huile de tournesol
+%  Parois    : u1(-1,t) = 0   et   u2(1,t) = 0
+%  Interface : u1(0,t) = u2(0,t)  et  mu1*du1/dy = mu2*du2/dy
+%  Initial   : u(y,0) = 0
+% =====================================================================
+clear; clc; close all;
+
+%% 1) DONNEES
+rho_eau   = 1000;     mu_eau   = 1e-3;    % eau a 25 C   (kg/m3, Pa.s)
+rho_huile = 920;     mu_huile = 80e-3;     % huile a 25 C (kg/m3, Pa.s)
+
+% Grandeurs sans dimension : on divise par celles de l'eau
+rho1 = 1;    mu1 = 1;
+rho2 = rho_huile/rho_eau;
+mu2  = mu_huile/mu_eau;
+G    = 1;                    % G = -dP/dx > 0
+
+N    = 100;                  % nombre de volumes (PAIR : interface sur une face)
+dt   = 0.01;                 % pas de temps
+tfin = 3;                    % temps final
+
+if mod(N,2) ~= 0
+    error('N doit etre pair pour que l''interface y = 0 soit une face.');
+end
+
+%% 2) MAILLAGE
+dy = 2/N;
+y  = (-1 + ((1:N)' - 0.5)*dy);       % centres des volumes
+
+rho = rho1*ones(N,1);   rho(y > 0) = rho2;
+mu  = mu1*ones(N,1);    mu(y > 0)  = mu2;
+
+%% 3) COEFFICIENT a DE CHAQUE FACE (N+1 faces)
+a = zeros(N+1,1);
+a(1)   = 2*mu(1)/dy;                                          % paroi basse
+a(2:N) = 2*mu(1:N-1).*mu(2:N)./(mu(1:N-1) + mu(2:N))/dy;      % moyenne harmonique
+a(N+1) = 2*mu(N)/dy;                                          % paroi haute
+
+%% 4) MATRICE DES FLUX (tridiagonale)
+K = diag(a(1:N) + a(2:N+1)) - diag(a(2:N),1) - diag(a(2:N),-1);
+K = sparse(K);
+F = G*dy*ones(N,1);                  % poussee de la pression
+
+%% 5) SOLUTION STATIONNAIRE : K*u = F
+u_stat = K\F;
+
+% Solution exacte stationnaire
+A = G/2*(mu1 - mu2)/(mu1 + mu2);     % cisaillement a l'interface
+B = G/(mu1 + mu2);                   % vitesse a l'interface
+u_exacte = -G*y.^2./(2*mu) + A*y./mu + B;
+
+err = max(abs(u_stat - u_exacte));
+u_I = (mu1*u_stat(N/2) + mu2*u_stat(N/2+1))/(mu1 + mu2);
+
+fprintf('--- SOLUTION STATIONNAIRE ---\n');
+fprintf('Vitesse maximale        : %.4f\n', max(u_stat));
+fprintf('Vitesse a l''interface   : %.4f (exacte : %.4f)\n', u_I, B);
+fprintf('Erreur maximale         : %.2e\n\n', err);
+
+%% 6) SOLUTION INSTATIONNAIRE (Euler implicite)
+%  (M + K)*u_nouveau = M*u_ancien + F ,   avec M = rho*dy/dt
+M  = spdiags(rho*dy/dt, 0, N, N);
+Nt = round(tfin/dt);
+t  = (0:Nt)*dt;
+
+U = zeros(N,Nt+1);                   % une colonne = un instant ; U(:,1) = repos
+for n = 1:Nt
+    U(:,n+1) = (M + K)\(M*U(:,n) + F);
+end
+
+ecart = max(abs(U(:,end) - u_stat));
+fprintf('--- SOLUTION INSTATIONNAIRE ---\n');
+for ts = [0.05 0.1 0.2 0.5 1 3]
+    k = round(ts/dt) + 1;
+    fprintf('t = %4.2f : vitesse max = %.4f (%5.1f %% de la valeur finale)\n', ...
+            ts, max(U(:,k)), 100*max(U(:,k))/max(u_stat));
+end
+fprintf('Ecart avec le stationnaire a t = %g : %.1e\n\n', tfin, ecart);
+
+%% 7) ORDRE DE CONVERGENCE EN ESPACE (stationnaire)
+fprintf('--- CONVERGENCE ---\n   N     erreur     ordre\n');
+liste = [10 20 40 80 160];
+e = zeros(size(liste));
+for q = 1:length(liste)
+    Nq  = liste(q);   h = 2/Nq;
+    yq  = (-1 + ((1:Nq)' - 0.5)*h);
+    muq = mu1*ones(Nq,1);   muq(yq > 0) = mu2;
+    aq  = [2*muq(1)/h; ...
+           2*muq(1:Nq-1).*muq(2:Nq)./(muq(1:Nq-1) + muq(2:Nq))/h; ...
+           2*muq(Nq)/h];
+    Kq  = diag(aq(1:Nq) + aq(2:Nq+1)) - diag(aq(2:Nq),1) - diag(aq(2:Nq),-1);
+    uq  = Kq\(G*h*ones(Nq,1));
+    ue  = -G*yq.^2./(2*muq) + A*yq./muq + B;
+    e(q) = max(abs(uq - ue));
+    if q == 1
+        fprintf('%4d   %.3e     -\n', Nq, e(q));
+    else
+        fprintf('%4d   %.3e   %.2f\n', Nq, e(q), log(e(q-1)/e(q))/log(2));
+    end
+end
+
+%% 8) FIGURES
+yp = [-1; y; 1];                     % on ajoute les parois, ou u = 0
+
+% Figure 1 : solution stationnaire
+figure(1); hold on; grid on; box on;
+plot([0; u_stat; 0], yp, 'b-', 'LineWidth', 2);
+plot(u_exacte(1:5:end), y(1:5:end), 'ro', 'MarkerSize', 6);
+plot([0 0.15], [0 0], 'k--');
+text(0.03, 0.85, 'Huile de tournesol');   text(0.10, -0.92, 'Eau');
+xlabel('vitesse u (sans dimension)');  ylabel('position y');
+title('Solution stationnaire');
+legend('volumes finis', 'solution exacte', 'interface', 'Location', 'northeast');
+axis([0 0.15 -1 1]);
+
+% Figure 2 : solution instationnaire, profils a plusieurs instants
+figure(2); hold on; grid on; box on;
+instants = [0.05 0.1 0.2 0.5 3];
+couleurs = [0.62 0.79 0.88; 0.42 0.68 0.84; 0.26 0.57 0.78; 0.13 0.44 0.71; 0.03 0.19 0.42];
+noms = cell(1, length(instants));
+for q = 1:length(instants)
+    k = round(instants(q)/dt) + 1;
+    plot([0; U(:,k); 0], yp, 'LineWidth', 2, 'Color', couleurs(q,:));
+    noms{q} = sprintf('t = %g', instants(q));
+end
+plot(u_stat(1:5:end), y(1:5:end), 'ro', 'MarkerSize', 6);
+plot([0 0.15], [0 0], 'k--');
+text(0.03, 0.85, 'Huile de tournesol');   text(0.10, -0.92, 'Eau');
+xlabel('vitesse u (sans dimension)');  ylabel('position y');
+title('Solution instationnaire');
+legend([noms, {'stationnaire', 'interface'}], 'Location', 'northeast');
+axis([0 0.15 -1 1]);
+
+% Figure 3 : vitesse maximale en fonction du temps
+figure(3); hold on; grid on; box on;
+plot(t, max(U,[],1), 'b-', 'LineWidth', 2);
+plot([0 tfin], max(u_stat)*[1 1], 'r--', 'LineWidth', 1.5);
+xlabel('temps t (sans dimension)');  ylabel('vitesse maximale');
+title('Evolution vers le regime stationnaire');
+legend('instationnaire', 'stationnaire', 'Location', 'southeast');
+axis([0 tfin 0 0.15]);
